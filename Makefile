@@ -1,5 +1,6 @@
 .PHONY: help setup demo data audit train verify test test-integration lint stack
 
+PYTHON ?= python3
 PY := .venv/bin/python
 
 help:
@@ -12,7 +13,7 @@ help:
 	@echo "stack             the full pipeline in Docker"
 
 .venv: requirements.txt requirements-dev.txt
-	python3 -m venv .venv
+	$(PYTHON) -m venv .venv
 	.venv/bin/pip install -q -r requirements.txt -r requirements-dev.txt
 	@touch .venv
 

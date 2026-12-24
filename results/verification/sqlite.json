@@ -1,0 +1,25 @@
+{
+  "store": "sqlite",
+  "purchases": 4500,
+  "frauds": 18,
+  "largest_relative_feature_difference": 6.684633161711763e-09,
+  "largest_score_difference": 7.815781403262034e-06,
+  "latency_ms": {
+    "features": {
+      "p50": 1.21,
+      "p95": 1.71,
+      "p99": 1.85
+    },
+    "model": {
+      "p50": 2.59,
+      "p95": 3.7,
+      "p99": 4.05
+    },
+    "total": {
+      "p50": 3.86,
+      "p95": 5.42,
+      "p99": 5.85
+    }
+  },
+  "machine": "4 CPUs, Linux, store on the same machine"
+}

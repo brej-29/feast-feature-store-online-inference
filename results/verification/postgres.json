@@ -1,0 +1,25 @@
+{
+  "store": "postgres",
+  "purchases": 4500,
+  "frauds": 18,
+  "largest_relative_feature_difference": 6.684633161711763e-09,
+  "largest_score_difference": 7.815781403262034e-06,
+  "latency_ms": {
+    "features": {
+      "p50": 2.75,
+      "p95": 3.79,
+      "p99": 4.73
+    },
+    "model": {
+      "p50": 2.64,
+      "p95": 3.96,
+      "p99": 4.57
+    },
+    "total": {
+      "p50": 5.47,
+      "p95": 7.67,
+      "p99": 8.98
+    }
+  },
+  "machine": "4 CPUs, Linux, store on the same machine"
+}

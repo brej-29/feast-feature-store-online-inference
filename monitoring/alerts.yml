@@ -1,0 +1,20 @@
+# A dead feed raises no errors: scoring carries on, only worse. These alerts
+# are the ones that notice.
+groups:
+  - name: freshness
+    rules:
+      - alert: FeedStale
+        expr: time() - feed_heartbeat_unixtime > 1800
+        for: 5m
+        annotations:
+          summary: Live card activity is over 30 minutes old. At one hour, scoring falls back to overnight data.
+      - alert: ConsumerDown
+        expr: up{job="consumer"} == 0
+        for: 5m
+        annotations:
+          summary: The purchase feed consumer is not running.
+      - alert: ScoringOnFallback
+        expr: sum(rate(decisions_total{mode!="live"}[10m])) / sum(rate(decisions_total[10m])) > 0.05
+        for: 10m
+        annotations:
+          summary: Over 5% of purchases are being scored without live data.

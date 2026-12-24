@@ -1,3 +1,1 @@
-"""
-Streaming-related components (Kafka producers/consumers, Feast push helpers).
-"""
+"""Kafka in and out."""

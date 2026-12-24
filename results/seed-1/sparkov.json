@@ -1,0 +1,469 @@
+{
+  "dataset": "sparkov",
+  "data": {
+    "transactions": 1852394,
+    "cards": 999,
+    "cards_seen_more_than_once": 1.0,
+    "fraud_rate": 0.005210014716091717,
+    "stolen_cards": 976,
+    "charges_per_stolen_card": 9.888319672131148,
+    "money_per_stolen_card": 5247.349682377049,
+    "median_hours_first_to_last_charge": 45.25875
+  },
+  "split": {
+    "train_start": "2019-01-31T00:00:18",
+    "validation_start": "2020-04-01T20:59:51",
+    "test_start": "2020-07-02T05:59:45",
+    "end": "2020-12-31T23:59:35"
+  },
+  "test": {
+    "transactions": 523388,
+    "frauds": 2008,
+    "stolen_cards": 202
+  },
+  "target_recall": 0.9,
+  "bootstraps": 300,
+  "schedules": {
+    "none": {
+      "label": "No card history",
+      "pr_auc": {
+        "value": 0.7869390385467216,
+        "ci": [
+          0.7627207559918823,
+          0.8091048251854863
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 2.395565614331198,
+          "ci": [
+            1.8189060132566883,
+            3.038290630298383
+          ]
+        },
+        "0.90": {
+          "value": 8.469830066362347,
+          "ci": [
+            6.978430556190173,
+            9.848012431372027
+          ]
+        },
+        "0.95": {
+          "value": 17.056657332463846,
+          "ci": [
+            12.93304298297949,
+            21.857864813497226
+          ]
+        }
+      },
+      "threshold": 0.0630323433379469,
+      "at_threshold": {
+        "fraud_caught": 0.8784860557768924,
+        "false_declines_per_1000": 6.503893513368369,
+        "precision": 0.342192046556741,
+        "charges_before_caught": 0.12871287128712872,
+        "money_lost_before_caught": 0.0060165653650723116,
+        "thefts_never_caught": 0.0
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 8.051708926310944,
+        "ci": [
+          6.620983873496226,
+          9.417782095098373
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 15.715302491103202,
+        "ci": [
+          11.701598084886129,
+          25.37833850931677
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.7751269211526352,
+        "false_declines_per_1000": 8.721086347769381
+      }
+    },
+    "nightly": {
+      "label": "Nightly batch",
+      "pr_auc": {
+        "value": 0.8781090890012597,
+        "ci": [
+          0.855758653534047,
+          0.8969556572244165
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.6444435920058307,
+          "ci": [
+            0.3772182543680141,
+            1.030319648016062
+          ]
+        },
+        "0.90": {
+          "value": 3.341133146649277,
+          "ci": [
+            2.51597614398616,
+            4.669564825830811
+          ]
+        },
+        "0.95": {
+          "value": 10.644827189382024,
+          "ci": [
+            7.4724734764091085,
+            14.420334692804042
+          ]
+        }
+      },
+      "threshold": 0.049288239413542045,
+      "at_threshold": {
+        "fraud_caught": 0.8700199203187251,
+        "false_declines_per_1000": 2.2977482834017415,
+        "precision": 0.5932088285229202,
+        "charges_before_caught": 0.23267326732673269,
+        "money_lost_before_caught": 0.017250246199113306,
+        "thefts_never_caught": 0.009900990099009901
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 2.9230120065978746,
+        "ci": [
+          2.2288081752543745,
+          4.195349406200689
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 6.199288256227757,
+        "ci": [
+          5.009239130434782,
+          9.451624737945492
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.8628003820396845,
+        "false_declines_per_1000": 3.7515823391768
+      }
+    },
+    "6h": {
+      "label": "Every 6 hours",
+      "pr_auc": {
+        "value": 0.9357693870222331,
+        "ci": [
+          0.9206482955669152,
+          0.9480399606767139
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.12658713414400247,
+          "ci": [
+            0.08012275219392272,
+            0.21504034232769173
+          ]
+        },
+        "0.90": {
+          "value": 0.8400782538647436,
+          "ci": [
+            0.6059080166121259,
+            1.1851831121294907
+          ]
+        },
+        "0.95": {
+          "value": 3.181940235528789,
+          "ci": [
+            1.9785528061957431,
+            4.559831802783819
+          ]
+        }
+      },
+      "threshold": 0.2657832529825355,
+      "at_threshold": {
+        "fraud_caught": 0.8630478087649402,
+        "false_declines_per_1000": 0.4162031531704323,
+        "precision": 0.8887179487179487,
+        "charges_before_caught": 0.4801980198019802,
+        "money_lost_before_caught": 0.04405041188317967,
+        "thefts_never_caught": 0.0049504950495049506
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 0.4219571138133415,
+        "ci": [
+          0.23898120910016724,
+          0.6624169812269034
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 1.5587188612099643,
+        "ci": [
+          1.2842832369942196,
+          2.2779751939282322
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.9275802957518502,
+        "false_declines_per_1000": 0.9896812305803828
+      }
+    },
+    "hourly": {
+      "label": "Hourly",
+      "pr_auc": {
+        "value": 0.9530865650524074,
+        "ci": [
+          0.9408173370331395,
+          0.964128729661412
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.06904752771491043,
+          "ci": [
+            0.03308186044518893,
+            0.12014695231298259
+          ]
+        },
+        "0.90": {
+          "value": 0.5389543135524953,
+          "ci": [
+            0.31613347263362096,
+            0.7755156880383836
+          ]
+        },
+        "0.95": {
+          "value": 1.4557520426560282,
+          "ci": [
+            1.0261915061168492,
+            2.4701981033083347
+          ]
+        }
+      },
+      "threshold": 0.414391172729917,
+      "at_threshold": {
+        "fraud_caught": 0.8615537848605578,
+        "false_declines_per_1000": 0.2359123863592773,
+        "precision": 0.9336211548839719,
+        "charges_before_caught": 0.5297029702970297,
+        "money_lost_before_caught": 0.05046862442769575,
+        "thefts_never_caught": 0.01485148514851485
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 0.1208331735010933,
+        "ci": [
+          -0.01037438148996538,
+          0.20956939586700263
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 1.0,
+        "ci": [
+          1.0,
+          1.0
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.9470501177445935,
+        "false_declines_per_1000": 0.584985998695769
+      }
+    },
+    "15min": {
+      "label": "Every 15 minutes",
+      "pr_auc": {
+        "value": 0.9529000070662786,
+        "ci": [
+          0.9419663227539975,
+          0.9635697611584466
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.09589934404848671,
+          "ci": [
+            0.04756281275017659,
+            0.13139702612302392
+          ]
+        },
+        "0.90": {
+          "value": 0.46223483831370593,
+          "ci": [
+            0.27689415181708543,
+            0.6718371704632528
+          ]
+        },
+        "0.95": {
+          "value": 1.5343895047757874,
+          "ci": [
+            1.0287264713293351,
+            1.9747231048836753
+          ]
+        }
+      },
+      "threshold": 0.5266411196205179,
+      "at_threshold": {
+        "fraud_caught": 0.850597609561753,
+        "false_declines_per_1000": 0.16878284552533662,
+        "precision": 0.9510022271714922,
+        "charges_before_caught": 0.5594059405940595,
+        "money_lost_before_caught": 0.048712233903312245,
+        "thefts_never_caught": 0.019801980198019802
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 0.04411369826230388,
+        "ci": [
+          -0.06329839250654754,
+          0.1105576935178438
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 0.8576512455516013,
+        "ci": [
+          0.6989981068686008,
+          1.136145595854922
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.9467756449533652,
+        "false_declines_per_1000": 0.5427902873144348
+      }
+    },
+    "streaming": {
+      "label": "Streaming",
+      "pr_auc": {
+        "value": 0.954902786088408,
+        "ci": [
+          0.9422714975964495,
+          0.9650954861252868
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.07480148835781963,
+          "ci": [
+            0.036297402717404025,
+            0.11241680486983016
+          ]
+        },
+        "0.90": {
+          "value": 0.41812114005140205,
+          "ci": [
+            0.2745472321834708,
+            0.6367645859464467
+          ]
+        },
+        "0.95": {
+          "value": 1.557405347347424,
+          "ci": [
+            0.9318414746933519,
+            2.2403149874607933
+          ]
+        }
+      },
+      "threshold": 0.5279526559145762,
+      "at_threshold": {
+        "fraud_caught": 0.8550796812749004,
+        "false_declines_per_1000": 0.17645479304921552,
+        "precision": 0.94914317302377,
+        "charges_before_caught": 0.5396039603960396,
+        "money_lost_before_caught": 0.04938904827036627,
+        "thefts_never_caught": 0.01485148514851485
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": 0.0,
+        "ci": [
+          0.0,
+          0.0
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 0.7758007117437722,
+        "ci": [
+          0.6472259374253642,
+          1.0350833333333331
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.9490287367986577,
+        "false_declines_per_1000": 0.5025125628140703
+      }
+    },
+    "hybrid": {
+      "label": "Nightly profile + live activity",
+      "pr_auc": {
+        "value": 0.954140258876032,
+        "ci": [
+          0.9424066470425747,
+          0.9640267964414178
+        ]
+      },
+      "false_declines_per_1000": {
+        "0.80": {
+          "value": 0.08822739652460777,
+          "ci": [
+            0.047297374266616024,
+            0.12685551443274923
+          ]
+        },
+        "0.90": {
+          "value": 0.4123671794084928,
+          "ci": [
+            0.23936747040551024,
+            0.5706178870283802
+          ]
+        },
+        "0.95": {
+          "value": 1.6322068357052437,
+          "ci": [
+            0.9134150634102967,
+            2.3505009195657407
+          ]
+        }
+      },
+      "threshold": 0.49821855379268104,
+      "at_threshold": {
+        "fraud_caught": 0.8575697211155379,
+        "false_declines_per_1000": 0.16111089800145767,
+        "precision": 0.9534883720930233,
+        "charges_before_caught": 0.5841584158415841,
+        "money_lost_before_caught": 0.0534686089270485,
+        "thefts_never_caught": 0.019801980198019802
+      },
+      "extra_false_declines_vs_streaming": {
+        "value": -0.005753960642909228,
+        "ci": [
+          -0.0953733984459703,
+          0.0778386238335882
+        ]
+      },
+      "false_declines_relative_to_hourly": {
+        "value": 0.7651245551601422,
+        "ci": [
+          0.6196483532288222,
+          1.0428027224705405
+        ]
+      },
+      "without_fraud_only_cards": {
+        "pr_auc": 0.9481117846661222,
+        "false_declines_per_1000": 0.47566074648049406
+      }
+    }
+  },
+  "stream_outage": {
+    "healthy": {
+      "fraud_caught": 0.8575697211155379,
+      "false_declines_per_1000": 0.16111089800145767,
+      "precision": 0.9534883720930233,
+      "charges_before_caught": 0.5841584158415841,
+      "money_lost_before_caught": 0.0534686089270485,
+      "thefts_never_caught": 0.019801980198019802
+    },
+    "stream_down": {
+      "fraud_caught": 0.7111553784860558,
+      "false_declines_per_1000": 0.6655414476964978,
+      "precision": 0.8045070422535211,
+      "charges_before_caught": 0.905940594059406,
+      "money_lost_before_caught": 0.08901291547744539,
+      "thefts_never_caught": 0.01485148514851485
+    }
+  },
+  "simple_rule": null,
+  "recommendation": "hourly",
+  "sample_cards": 1.0
+}

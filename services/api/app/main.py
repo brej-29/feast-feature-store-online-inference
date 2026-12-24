@@ -1,481 +1,255 @@
-import contextvars
+"""HTTP API: score purchases, replay real card thefts, show the evidence."""
+
+import hmac
+import json
 import logging
 import os
+import random
+import threading
 import time
-import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import joblib
 import pandas as pd
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import JSONResponse, Response
-from feast import FeatureStore
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
-from pydantic import BaseModel
-
-from pipelines.encoders import deterministic_hash, map_type_to_code
-
-logger = logging.getLogger("feast_fraud.api")
-
-# Correlation ID for the request currently being handled on this async task.
-# Propagates through awaited calls within the same request without needing to
-# thread an argument through every function; defaults to "-" for log lines
-# emitted outside a request (startup, background pipelines, etc.).
-request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "request_id", default="-"
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.staticfiles import StaticFiles
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
 )
+from pydantic import BaseModel, Field
 
+from freshness.features import DAY
+from pipelines.refresh import write
+from services.activity import ActivityWriter
+from services.scoring import Scorer, category_name
+from services.store import open_store
 
-class _RequestIdFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.request_id = request_id_var.get()
-        return True
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger("fraud.api")
 
+ROOT = Path(__file__).resolve().parents[3]
+MODEL_PATH = Path(os.getenv("MODEL_PATH", ROOT / "models" / "fraud.joblib"))
+DEMO_PATH = ROOT / "demo" / "cards.json"
+RESULTS_DIR = ROOT / "results"
+# Demo replays write to the store. A fixed pool of slots bounds how much.
+DEMO_SLOTS = 20
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s [%(request_id)s] %(message)s",
+LATENCY = Histogram(
+    "score_seconds", "Time to score one purchase.", ["stage"],
+    buckets=[0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1],
 )
-# Attach to the handler (not the root logger) so it fires for every record
-# that reaches it regardless of which named logger emitted it -- logger-level
-# filters only run for the originating logger, not for records propagated up
-# from child loggers like "feast_fraud.api".
-for _handler in logging.getLogger().handlers:
-    _handler.addFilter(_RequestIdFilter())
+DECISIONS = Counter("decisions_total", "Purchases scored.", ["decision", "mode"])
+FEED_LAG = Gauge("feed_lag_seconds", "How far behind the live feed was at the last score.")
 
 
-REQUEST_LATENCY = Histogram(
-    "api_request_latency_seconds",
-    "Latency of HTTP requests in seconds.",
-    ["endpoint"],
-)
-
-REQUEST_COUNT = Counter(
-    "api_request_count_total",
-    "Total count of HTTP requests.",
-    ["endpoint", "http_status"],
-)
-
-FEATURE_FETCH_LATENCY = Histogram(
-    "predict_feature_fetch_seconds",
-    "Latency of online feature retrieval from the Feast online store.",
-)
-
-INFERENCE_LATENCY = Histogram(
-    "predict_inference_seconds",
-    "Latency of model inference.",
-)
-
-PREDICTION_SCORE = Histogram(
-    "predict_fraud_probability",
-    "Distribution of predicted fraud probabilities.",
-    buckets=[0.0, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1.0],
-)
-
-DEGRADED_PREDICTIONS = Counter(
-    "predict_degraded_total",
-    "Predictions served without online features (feature store unavailable).",
-)
-
-_FEATURE_STORE: Optional[FeatureStore] = None
-_MODEL_BUNDLE: Optional[Dict[str, Any]] = None
-
-FEAST_REPO_PATH = os.getenv("FEAST_REPO_PATH", "feature_repo")
-MODEL_PATH = os.getenv("MODEL_PATH", os.path.join("models", "fraud_model_v2.joblib"))
-
-# If API_KEY is unset, auth is disabled (local dev / tests). If set, callers
-# must send a matching X-API-Key header. Read at request time (not import
-# time) so tests can toggle it via monkeypatch/env without reimporting.
-def require_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
-    expected = os.getenv("API_KEY")
-    if not expected:
-        return
-    if x_api_key != expected:
-        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+class State:
+    scorer: Scorer
+    writer: Optional[ActivityWriter] = None
+    slots = [threading.Lock() for _ in range(DEMO_SLOTS)]
 
 
-class PredictInput(BaseModel):
-    entity_ids: Dict[str, Any]
-    request: Dict[str, Any]
+state = State()
 
 
-class PredictOutput(BaseModel):
-    fraud_probability: float
-    is_fraud: bool
-    threshold: float
-    model_version: str
-    latency_ms: float
-    feature_fetch_ms: float
-    inference_ms: float
-    debug_info: Optional[Dict[str, Any]] = None
-
-
-class OnlineFeaturesEntityRow(BaseModel):
-    customer_id: str
-
-
-class OnlineFeaturesRequest(BaseModel):
-    entity_rows: List[OnlineFeaturesEntityRow]
+@asynccontextmanager
+async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+    # Models are trusted files committed to this repo; joblib can execute code,
+    # so never point MODEL_PATH at something you did not build.
+    bundle = joblib.load(MODEL_PATH)
+    store = None
+    try:
+        store = open_store()
+        state.writer = ActivityWriter(store)
+    except Exception:  # noqa: BLE001
+        logger.exception("store unavailable; scoring from the purchase alone")
+    state.scorer = Scorer(store, bundle)
+    yield
 
 
 app = FastAPI(
-    title="Feast Fraud Feature Store API",
-    version="0.2.0",
+    title="Fraud scoring with measured freshness",
+    version="1.0.0",
     docs_url="/api/docs",
-    redoc_url="/api/redoc",
+    openapi_url="/api/openapi.json",
+    lifespan=lifespan,
 )
 
 
-@app.exception_handler(HTTPException)
-async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
-    """Include the request correlation ID on every HTTPException response."""
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"detail": exc.detail, "request_id": request_id_var.get()},
-        headers=exc.headers,
+def require_key(x_api_key: Optional[str] = Header(default=None)) -> None:
+    expected = os.getenv("API_KEY")
+    if expected and not hmac.compare_digest(x_api_key or "", expected):
+        raise HTTPException(401, "Missing or wrong X-API-Key header")
+
+
+class Purchase(BaseModel):
+    card: str = Field(min_length=1, max_length=64)
+    category: str = Field(max_length=64)
+    amount: float = Field(ge=0, le=1e7, allow_inf_nan=False)
+    timestamp: Optional[datetime] = Field(
+        default=None, description="When the purchase happened. Defaults to now."
     )
 
 
-def get_feature_store() -> FeatureStore:
-    global _FEATURE_STORE
-    if _FEATURE_STORE is None:
-        logger.info(
-            "Initializing FeatureStore for API usage",
-            extra={"repo_path": FEAST_REPO_PATH},
-        )
-        _FEATURE_STORE = FeatureStore(repo_path=FEAST_REPO_PATH)
-    return _FEATURE_STORE
-
-
-def get_model_bundle() -> Dict[str, Any]:
-    """Load the trained model bundle (model + feature contract) lazily.
-
-    The bundle carries the exact feature names/order used at training time,
-    plus per-feature defaults, so serving cannot silently drift from training.
-    """
-    global _MODEL_BUNDLE
-    if _MODEL_BUNDLE is None:
-        if not os.path.exists(MODEL_PATH):
-            raise FileNotFoundError(
-                f"Model artifact not found at {MODEL_PATH}. "
-                "Run pipelines/train_model.py first."
-            )
-        logger.info("Loading model bundle", extra={"model_path": MODEL_PATH})
-        _MODEL_BUNDLE = joblib.load(MODEL_PATH)
-    return _MODEL_BUNDLE
-
-
-def _derive_entity_ids(entity_ids: Dict[str, Any]) -> Dict[str, str]:
-    """Derive the full entity key set from what the caller provided.
-
-    Mirrors pipelines/data_ingest.py exactly: account == origin customer,
-    geo cell and device are deterministic hashes. Accepts either canonical
-    ids (customer_id/merchant_id) or raw Kaggle-style names
-    (nameOrig/nameDest).
-    """
-    customer_id = str(entity_ids.get("customer_id") or entity_ids.get("nameOrig") or "")
-    merchant_id = str(entity_ids.get("merchant_id") or entity_ids.get("nameDest") or "")
-    if not customer_id or not merchant_id:
-        raise HTTPException(
-            status_code=400,
-            detail="entity_ids must include customer_id/nameOrig and merchant_id/nameDest.",
-        )
-    return {
-        "customer_id": customer_id,
-        "merchant_id": merchant_id,
-        "account_id": str(entity_ids.get("account_id") or customer_id),
-        "geo_cell_id": str(entity_ids.get("geo_cell_id") or deterministic_hash(merchant_id)),
-        "device_id": str(
-            entity_ids.get("device_id")
-            or deterministic_hash(f"{customer_id}|{merchant_id}")
-        ),
-    }
-
-
-def _build_request_features(request: Dict[str, Any]) -> Dict[str, float]:
-    """Features computed from the request payload itself (no store lookup).
-
-    Must mirror pipelines/train_model.py::build_entity_df.
-    """
-
-    def _num(key: str, default: float = 0.0) -> float:
-        try:
-            return float(request.get(key, default))
-        except (TypeError, ValueError):
-            return default
-
-    amount = _num("amount")
-    oldbalance_org = _num("oldbalanceOrg")
-    oldbalance_dest = _num("oldbalanceDest")
-    return {
-        "amount": amount,
-        "type_code": float(map_type_to_code(str(request.get("type", "")))),
-        "txn_hour": float(datetime.now(timezone.utc).hour),
-        "oldbalanceOrg": oldbalance_org,
-        "oldbalanceDest": oldbalance_dest,
-        "amount_over_orig_balance": amount / (oldbalance_org + 1.0),
-    }
-
-
-def _fetch_online_features(
-    store: FeatureStore,
-    bundle: Dict[str, Any],
-    entity_row: Dict[str, str],
-) -> Dict[str, Optional[float]]:
-    service = store.get_feature_service(bundle["feature_service"])
-    result = store.get_online_features(
-        features=service,
-        entity_rows=[entity_row],
-        full_feature_names=True,
-    ).to_dict()
-    return {
-        name: (values[0] if values else None)
-        for name, values in result.items()
-        if name in set(bundle["feast_feature_names"])
-    }
+def _seconds(moment: Optional[datetime]) -> int:
+    moment = moment or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp())
 
 
 @app.middleware("http")
-async def metrics_middleware(request: Request, call_next):
-    """
-    Middleware for request correlation, structured logging, and Prometheus metrics.
-
-    - Assigns/propagates a request ID (X-Request-ID) for log correlation.
-    - Logs each request with method, path, and status.
-    - Records latency and status code labels in Prometheus metrics.
-    """
-    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
-    token = request_id_var.set(request_id)
-
-    start = time.perf_counter()
-    path = request.url.path
-
-    try:
-        try:
-            response = await call_next(request)
-        except Exception:  # noqa: BLE001
-            process_time = time.perf_counter() - start
-            REQUEST_LATENCY.labels(endpoint=path).observe(process_time)
-            REQUEST_COUNT.labels(endpoint=path, http_status="500").inc()
-
-            logger.exception(
-                "unhandled_exception",
-                extra={
-                    "path": path,
-                    "method": request.method,
-                },
-            )
-            return JSONResponse(
-                status_code=500,
-                content={"detail": "Internal server error", "request_id": request_id},
-                headers={"X-Request-ID": request_id},
-            )
-
-        process_time = time.perf_counter() - start
-        REQUEST_LATENCY.labels(endpoint=path).observe(process_time)
-        REQUEST_COUNT.labels(endpoint=path, http_status=str(response.status_code)).inc()
-
-        logger.info(
-            "request_completed",
-            extra={
-                "path": path,
-                "method": request.method,
-                "status_code": response.status_code,
-                "latency_seconds": process_time,
-            },
-        )
-        response.headers["X-Request-ID"] = request_id
-        return response
-    finally:
-        request_id_var.reset(token)
+async def log_requests(request: Request, call_next):  # type: ignore[no-untyped-def]
+    began = time.perf_counter()
+    response = await call_next(request)
+    elapsed = (time.perf_counter() - began) * 1000
+    logger.info(
+        "%s %s %s %.1fms", request.method, request.url.path, response.status_code, elapsed
+    )
+    return response
 
 
 @app.get("/health")
-async def health() -> Dict[str, str]:
-    """
-    Lightweight health check endpoint.
-
-    Returns a static payload that can be used by probes and load balancers.
-    """
-    return {"status": "ok"}
+def health() -> Dict[str, Any]:
+    return {"status": "ok", "store": state.writer is not None}
 
 
-@app.get("/metrics")
-async def metrics() -> Response:
-    """
-    Expose Prometheus metrics for scraping.
-    """
-    data = generate_latest()
-    return Response(content=data, media_type=CONTENT_TYPE_LATEST)
+@app.get("/metrics", include_in_schema=False)
+def metrics() -> Response:
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@app.get("/api/model/info")
-async def model_info() -> Dict[str, Any]:
-    """Metadata about the currently served model (version, metrics, features)."""
-    try:
-        bundle = get_model_bundle()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+@app.get("/api/model")
+def model() -> Dict[str, Any]:
+    bundle = state.scorer.bundle
     return {
-        "model_version": bundle["model_version"],
+        "version": bundle["version"],
         "trained_at": bundle["trained_at"],
-        "threshold": bundle["threshold"],
-        "feature_service": bundle["feature_service"],
-        "n_request_features": len(bundle["request_feature_names"]),
-        "n_feast_features": len(bundle["feast_feature_names"]),
-        "metrics": bundle["metrics"],
+        "categories": bundle["categories"],
+        "models": {
+            name: {"decline_above": m["decline"], "review_above": m["review"], "test": m["test"]}
+            for name, m in bundle["models"].items()
+        },
     }
 
 
-@app.post("/api/predict", response_model=PredictOutput, dependencies=[Depends(require_api_key)])
-async def predict(payload: PredictInput) -> PredictOutput:
-    """Score a transaction for fraud.
+@lru_cache
+def _results() -> Dict[str, Any]:
+    return {p.stem: json.loads(p.read_text()) for p in sorted(RESULTS_DIR.glob("*.json"))}
 
-    Flow: derive entity keys -> fetch online features from the Feast online
-    store -> assemble the feature vector in the training-time order -> model
-    inference. If the online store is unavailable the endpoint degrades to
-    request-time features plus training defaults and flags the response.
-    """
-    start = time.perf_counter()
 
-    try:
-        bundle = get_model_bundle()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+@app.get("/api/results")
+def results() -> Dict[str, Any]:
+    """The audit results behind every number on the site."""
+    return _results()
 
-    entity_row = _derive_entity_ids(payload.entity_ids)
-    request_features = _build_request_features(payload.request)
 
-    degraded = False
-    online_features: Dict[str, Optional[float]] = {}
-    fetch_start = time.perf_counter()
-    try:
-        store = get_feature_store()
-        online_features = _fetch_online_features(store, bundle, entity_row)
-    except Exception:  # noqa: BLE001
-        logger.exception("online_feature_fetch_failed", extra={"entity_row": entity_row})
-        degraded = True
-        DEGRADED_PREDICTIONS.inc()
-    feature_fetch_s = time.perf_counter() - fetch_start
-    FEATURE_FETCH_LATENCY.observe(feature_fetch_s)
-
-    defaults = bundle["feature_defaults"]
-    missing: List[str] = []
-    row: Dict[str, float] = {}
-    for name in bundle["feature_names"]:
-        if name in request_features:
-            row[name] = request_features[name]
-        else:
-            value = online_features.get(name)
-            if value is None:
-                missing.append(name)
-                value = defaults.get(name, 0.0)
-            row[name] = float(value)
-
-    inference_start = time.perf_counter()
-    features_frame = pd.DataFrame([row], columns=bundle["feature_names"])
-    fraud_probability = float(bundle["model"].predict_proba(features_frame)[0, 1])
-    inference_s = time.perf_counter() - inference_start
-    INFERENCE_LATENCY.observe(inference_s)
-    PREDICTION_SCORE.observe(fraud_probability)
-
-    threshold = float(bundle["threshold"])
-    latency_ms = (time.perf_counter() - start) * 1000.0
-
-    logger.info(
-        "prediction_served",
-        extra={
-            "fraud_probability": round(fraud_probability, 6),
-            "model_version": bundle["model_version"],
-            "degraded": degraded,
-            "missing_features": len(missing),
-            "latency_ms": round(latency_ms, 2),
-        },
+@app.post("/api/score", dependencies=[Depends(require_key)])
+def score(purchase: Purchase) -> Dict[str, Any]:
+    result = state.scorer.score(
+        purchase.card, purchase.category, purchase.amount, _seconds(purchase.timestamp)
     )
-
-    return PredictOutput(
-        fraud_probability=fraud_probability,
-        is_fraud=fraud_probability >= threshold,
-        threshold=threshold,
-        model_version=bundle["model_version"],
-        latency_ms=latency_ms,
-        feature_fetch_ms=feature_fetch_s * 1000.0,
-        inference_ms=inference_s * 1000.0,
-        debug_info={
-            "degraded": degraded,
-            "entity_ids": entity_row,
-            "missing_feature_count": len(missing),
-            "missing_features": missing[:20],
-        },
-    )
+    for stage, ms in result["timing_ms"].items():
+        LATENCY.labels(stage).observe(ms / 1000)
+    DECISIONS.labels(result["decision"], result["mode"]).inc()
+    if result["freshness"]["feed_lag_seconds"] is not None:
+        FEED_LAG.set(result["freshness"]["feed_lag_seconds"])
+    return result
 
 
-@app.get("/api/feast/health")
-async def feast_health() -> Dict[str, Any]:
+@lru_cache
+def _demo_cards() -> List[Dict[str, Any]]:
+    return json.loads(DEMO_PATH.read_text()) if DEMO_PATH.exists() else []
+
+
+@app.get("/api/demo/cards")
+def demo_cards() -> List[Dict[str, Any]]:
+    return [
+        {k: c[k] for k in ("id", "title", "summary", "kind")} | {"purchases": len(c["purchases"])}
+        for c in _demo_cards()
+    ]
+
+
+@app.post("/api/demo/replay/{card_id}")
+def demo_replay(card_id: str) -> Dict[str, Any]:
+    """Run a real card's purchases through the store, scored live and nightly.
+
+    Both columns read the same stored row. "nightly" ignores everything since
+    midnight and uses the model trained for that.
     """
-    Health check for Feast integration.
+    case = next((c for c in _demo_cards() if c["id"] == card_id), None)
+    if case is None:
+        raise HTTPException(404, "No such demo card")
+    if state.writer is None:
+        raise HTTPException(503, "The feature store is not available")
 
-    Attempts to initialize the FeatureStore and list entities.
-    """
-    try:
-        store = get_feature_store()
-        entities = store.list_entities()
-        return {"status": "ok", "entities": [e.name for e in entities]}
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("feast_health_failed", extra={"error": str(exc)})
-        raise HTTPException(
-            status_code=500,
-            detail="Feast feature store not available; check registry and Postgres configuration.",
-        ) from exc
+    slot = random.randrange(DEMO_SLOTS)
+    with state.slots[slot]:
+        try:
+            return {"card": card_id, "kind": case["kind"], "steps": _replay(case, slot)}
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("replay_failed")
+            raise HTTPException(503, "The feature store did not respond") from exc
 
 
-@app.post("/api/features/online")
-async def get_online_features(body: OnlineFeaturesRequest) -> Dict[str, Any]:
-    """
-    Fetch online features for a list of customer entity rows.
+def _replay(case: Dict[str, Any], slot: int) -> List[Dict[str, Any]]:
+    assert state.writer is not None and state.scorer._store is not None
+    key, beat = f"demo-{slot}", f"demo-{slot}-feed"
+    state.writer.replace(key, (case["prior_ts"], case["prior_amounts"]))
+    steps, midnight = [], None
+    for buy in case["purchases"]:
+        ts = buy["ts"]
+        if ts // DAY * DAY != midnight:
+            midnight = ts // DAY * DAY
+            write(state.scorer._store, _demo_profile(case, midnight, key, beat))
+        state.writer.heartbeat(ts, beat)
+        stored = state.scorer.fetch(key, buy["category"], beat)
+        if stored.error:
+            raise RuntimeError(stored.error)
+        views = {
+            mode: state.scorer.score(
+                key, buy["category"], buy["amount"], ts, stored=stored, mode=mode
+            )
+            for mode in ("nightly", "live")
+        }
+        keep = ("decision", "fraud_probability", "reasons", "features")
+        steps.append(
+            {**buy, "category_name": category_name(buy["category"]), **{mode: {k: v[k] for k in keep} for mode, v in views.items()}}
+        )
+        state.writer.apply([{"card": key, "ts": ts, "amount": buy["amount"]}])
+    return steps
 
-    Used to inspect what the online store currently holds for an entity
-    (e.g., to watch realtime features update as Kafka events are pushed).
-    """
-    if not body.entity_rows:
-        raise HTTPException(status_code=400, detail="entity_rows must not be empty")
 
-    try:
-        store = get_feature_store()
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("feature_store_init_failed", extra={"error": str(exc)})
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to initialize FeatureStore; ensure registry and configuration exist.",
-        ) from exc
+def _demo_profile(
+    case: Dict[str, Any], midnight: int, key: str, beat: str
+) -> Dict[str, pd.DataFrame]:
+    snap = case["profiles"][str(midnight)]
+    stamp = pd.Timestamp(midnight, unit="s", tz="UTC")
+    empty = {"count_30d": 0, "mean_30d": None, "std_30d": None}
+    categories = {b["category"] for b in case["purchases"]}
+    return {
+        "card_profile": pd.DataFrame(
+            [
+                {"card": key, **(snap["card"] or empty), "as_of": midnight},
+                {"card": beat, "count_30d": 0, "mean_30d": 0.0, "std_30d": 0.0, "as_of": midnight},
+            ]
+        ).assign(event_timestamp=stamp),
+        "card_category_profile": pd.DataFrame(
+            [
+                {"card": key, "category": c, "count_30d": 0, "mean_30d": None, "as_of": midnight}
+                | snap["categories"].get(c, {})
+                for c in sorted(categories)
+            ]
+        ).assign(event_timestamp=stamp),
+    }
 
-    entity_dicts = [row.dict() for row in body.entity_rows]
 
-    try:
-        feature_names = [
-            "customer_profile_v2:txn_count_prior",
-            "customer_profile_v2:amount_sum_prior",
-            "customer_profile_v2:amount_mean_prior",
-            "customer_profile_v2:amount_max_prior",
-            "customer_profile_v2:unique_counterparty_count_prior",
-            "customer_profile_v2:flagged_rate_prior",
-            "customer_profile_v2:fraud_rate_prior",
-            "customer_realtime_v1:last_txn_amount",
-            "customer_realtime_v1:last_txn_type_code",
-            "customer_realtime_v1:last_txn_hour",
-            "customer_realtime_v1:last_txn_is_flagged",
-        ]
-
-        result = store.get_online_features(
-            features=feature_names,
-            entity_rows=entity_dicts,
-        ).to_dict()
-
-        return {"features": result}
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("get_online_features_failed", extra={"error": str(exc)})
-        raise HTTPException(
-            status_code=500,
-            detail="Failed to fetch online features; ensure Feast has been applied and materialized.",
-        ) from exc
+if (ROOT / "frontend").is_dir():
+    app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")

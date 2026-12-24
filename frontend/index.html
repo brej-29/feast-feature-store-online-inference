@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How fresh does fraud data need to be?</title>
+<meta name="description" content="Measuring what stale card history costs honest customers, on 1.85 million simulated card purchases.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <h1>How fresh does fraud data need to be?</h1>
+    <p class="lead" id="lead">A bank that only updates card history overnight is judging today's purchases on yesterday's data.</p>
+  </header>
+
+  <section aria-labelledby="cost">
+    <h2 id="cost">What stale data costs honest customers</h2>
+    <p>The same model, trained once per refresh schedule. Every version is set to catch 90% of fraud. The difference is how many honest purchases it blocks along the way.</p>
+    <figure>
+      <figcaption>Honest purchases declined per 1,000, while catching 90% of fraud</figcaption>
+      <div id="chart" class="chart" role="img" aria-label="Loading results"></div>
+      <p class="note">Dots are the measured value. Lines are 95% intervals from resampling whole cards.</p>
+      <details><summary>Show as a table</summary><div id="table"></div></details>
+    </figure>
+    <p id="finding" class="finding"></p>
+    <p id="thieves"></p>
+  </section>
+
+  <section aria-labelledby="replay">
+    <h2 id="replay">Watch it happen to one card</h2>
+    <p>Each card below comes from the test period, which the models never saw. Its purchases run through the real feature store one at a time and are scored twice: once from last night's data, once from live data.</p>
+    <div id="cards" class="cards" role="group" aria-label="Choose a card"></div>
+    <div id="summary" class="summary" aria-live="polite"></div>
+    <div class="scroll"><table id="steps" hidden>
+      <thead><tr><th>When</th><th>Purchase</th><th class="num">Amount</th><th>Really</th><th>Overnight data</th><th>Live data</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+    <p class="note">These cards were picked to show particular situations and are not typical. The chart above is the evidence.</p>
+  </section>
+
+  <section aria-labelledby="own">
+    <h2 id="own">Run it on your own transactions</h2>
+    <p>The audit works on any CSV with a time, a card, a category, an amount and a fraud label. It tells you whether you need streaming, a nightly job, or no history at all.</p>
+    <pre><code>python -m freshness.audit --csv mine.csv --ts time --card card_id \
+    --category mcc --amount amount --label is_fraud</code></pre>
+    <p id="control"></p>
+  </section>
+
+  <section aria-labelledby="limits">
+    <h2 id="limits">What this does not show</h2>
+    <ul>
+      <li>The purchases are simulated (the public Sparkov dataset). Real thieves are less regular, so expect the size of these gaps to differ on real data.</li>
+      <li>Labels are assumed to be right and available for training. Banks wait weeks for them.</li>
+      <li>Refresh jobs are assumed to finish instantly, which makes batch schedules look slightly better than they are.</li>
+      <li>This is a study with a working scorer. No bank uses it.</li>
+    </ul>
+  </section>
+
+  <footer><a href="/api/docs">API</a> <a href="/api/results">Raw results</a> <a href="/metrics">Metrics</a></footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

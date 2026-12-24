@@ -1,53 +1,13 @@
-# Render Blueprint for the Feast fraud-detection stack.
-#
-# Deploys the same single-container image (Nginx + FastAPI + Gradio +
-# Prometheus, see Dockerfile / deploy/run.sh) used for the free-tier
-# deployment story. Render's free web service plan requires no payment
-# method and needs no Kaggle/HF-specific setup -- just a GitHub connection.
-#
-# Usage: https://dashboard.render.com/blueprints -> "New Blueprint Instance"
-# -> connect this repo. Render reads this file and provisions the service;
-# you'll be prompted to fill in the env vars marked `sync: false` below
-# (get these from your Neon project's connection details).
+# Render blueprint for the website and API on the free plan. Without
+# POSTGRES_URL it uses a temporary SQLite file, which is enough for the demo.
 services:
   - type: web
-    name: feast-fraud-detection
+    name: fraud-feature-freshness
     runtime: docker
     plan: free
-    dockerfilePath: ./Dockerfile
-    healthCheckPath: /
+    healthCheckPath: /health
     envVars:
-      - key: FEAST_REPO_PATH
-        value: feature_repo
-      - key: MODEL_PATH
-        value: models/fraud_model_v2.joblib
-      - key: API_BASE_URL
-        value: http://127.0.0.1:8000
-      # Neon Postgres online store. EASIEST: paste your Neon connection string
-      # (Neon dashboard -> your project -> Connect) as POSTGRES_URL -- it
-      # bundles host/db/user/password/sslmode and takes precedence over the
-      # discrete vars below (see pipelines/pg_config.py). Leave it unset to
-      # deploy first and wire Neon up later -- the container degrades
-      # gracefully (serves from request-time features only) rather than
-      # failing to boot.
       - key: POSTGRES_URL
         sync: false
-      # Discrete alternative to POSTGRES_URL (used only if POSTGRES_URL is
-      # empty). Ignored when POSTGRES_URL is set.
-      - key: POSTGRES_HOST
-        sync: false
-      - key: POSTGRES_PORT
-        value: "5432"
-      - key: POSTGRES_DB
-        sync: false
-      - key: POSTGRES_USER
-        sync: false
-      - key: POSTGRES_PASSWORD
-        sync: false
-      # Optional: protects /api/predict with an X-API-Key header once set.
       - key: API_KEY
-        sync: false
-      # Optional shadow/challenger model -- scored alongside the champion for
-      # comparison, never served. Leave unset to disable.
-      - key: CHALLENGER_MODEL_PATH
         sync: false

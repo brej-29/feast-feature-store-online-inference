@@ -1,60 +1,21 @@
-# Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.pyo
-
-# Virtual environments
 .venv/
 venv/
-.env/
-.env.local
-.env.*.local
-
-# Jupyter
-.ipynb_checkpoints/
-
-# Editors / IDE
+.env
+.env.*
+!.env.example
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 .vscode/
 .idea/
-*.swp
-.env
-# Distribution / build
-build/
-dist/
-.eggs/
-*.egg-info/
-
-# Logs
 *.log
-
-# Data / artifacts
-data/
-data/raw/
-data/processed/
-outputs/
-artifacts/
-# NOTE: models/ is intentionally tracked -- the serving container needs the
-# trained artifact and free-tier deployment has no artifact registry (yet).
-docs/drift/
-
-# Archives
 *.zip
-
-# Kaggle credentials
 kaggle.json
-
-# Docker
-*.pid
-docker-compose.override.yml
-
-# OS-specific
 .DS_Store
 Thumbs.db
-# MLflow local tracking store (regenerate with pipelines/train_model.py)
-mlruns/
-mlartifacts/
 
-# Spark container pip cache (scripts/spark_run.sh)
-.spark-deps/
-data/processed/spark/
+# Downloaded data, generated tables and the local store. models/, demo/ and
+# results/ are tracked on purpose: the app and its claims need them.
+data/

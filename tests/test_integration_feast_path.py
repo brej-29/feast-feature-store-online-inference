@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
+from tests.helpers import registry_location
+
 pytest.importorskip("testcontainers")
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
@@ -40,11 +42,9 @@ def _make_store(postgres_container, tmp_path):
     from feast import FeatureStore
     from feast.repo_config import RepoConfig
 
-    # as_uri() gives a file:// scheme Feast's registry path parser can read
-    # on Windows too (a bare "C:\..." path is misparsed as scheme "c").
     config = RepoConfig(
         project="fraud_feature_store_it",
-        registry=(tmp_path / "registry.db").as_uri(),
+        registry=registry_location(tmp_path / "registry.db"),
         provider="local",
         online_store={
             "type": "postgres",

@@ -25,6 +25,8 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import pytest
 
+from tests.helpers import registry_location
+
 pytest.importorskip("testcontainers")
 from testcontainers.postgres import PostgresContainer  # noqa: E402
 
@@ -114,7 +116,7 @@ def _build_store(postgres_container, tmp_path, feature_dir):
     store = FeatureStore(
         config=RepoConfig(
             project="fraud_parity_test",
-            registry=(tmp_path / "registry.db").as_uri(),
+            registry=registry_location(tmp_path / "registry.db"),
             provider="local",
             online_store={
                 "type": "postgres",
